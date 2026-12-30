@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+
+runtime="${1:-python}"
+if [ "$runtime" = "python" ]; then
+  mkdir -p /tmp/vex-packages /tmp/vex-deps
+  if ! /usr/local/bin/vex-dependency-bootstrap.py \
+      --root /workspace \
+      --venv /tmp/vex-venv \
+      --fallback-dir /tmp/vex-packages \
+      --env-file /tmp/vex-deps/deps.env \
+      --timeout 900; then
+    echo "[VEX-DEPS] Dependency installation completed with warnings; attempting to start the application." >&2
+  fi
+  if [ -f /tmp/vex-deps/deps.env ]; then
+    . /tmp/vex-deps/deps.env
+  fi
+  if [ -n "${VIXL_PYTHONPATH:-}" ]; then
+    export PYTHONPATH="${VIXL_PYTHONPATH}:${PYTHONPATH:-}"
+  fi
+  python_runtime="${VIXL_PYTHON:-/tmp/vex-venv/bin/python}"
+  if [ ! -x "$python_runtime" ]; then
+    python_runtime="python3"
+  fi
+  startup="main.py"
+  for candidate in main.py app.py run.py bot.py server.py index.py; do
+    if [ -f "/workspace/$candidate" ]; then startup="$candidate"; break; fi
+  done
+  exec "$python_runtime" "/workspace/$startup"
+fi
+
+if [ "$runtime" = "node" ]; then
+  if [ -f /workspace/package.json ]; then
+    # Install the workspace manifest into the writable temp layer. Installing
+    # /workspace as a package alone can omit its runtime dependencies.
+    mkdir -p /tmp/vex-node /tmp/vex-node-home/npm-cache
+    export HOME=/tmp/vex-node-home
+    export npm_config_cache=/tmp/vex-node-home/npm-cache
+    cp /workspace/package.json /tmp/vex-node/package.json
+    if [ -f /workspace/package-lock.json ]; then cp /workspace/package-lock.json /tmp/vex-node/package-lock.json; fi
+    npm install --prefix /tmp/vex-node --registry=https://registry.npmjs.org/ --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock --package-lock=false
+    export NODE_PATH="/tmp/vex-node/node_modules:/workspace/node_modules"
+  fi
+  exec node /workspace/index.js
+fi
+
+echo "Unsupported runtime: $runtime" >&2
+exit 2
